@@ -18,6 +18,14 @@
       font-size: 14px;
     }
     .vig-banner strong { font-size: 16px; display: block; margin-bottom: 4px; }
+    /* V32: entrega de llaveros */
+    .llaveros-lista { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+    .llavero-chip { font-family: monospace; font-weight: 700; padding: 6px 12px; border-radius: 14px; background: var(--azul-claro, #E8F3EE); color: var(--azul-osc, #123B2E); }
+    .llaveros-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: end; margin-top: 8px; }
+    .llaveros-form .field { margin: 0; }
+    .llaveros-form input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 12px; font-size: 15px; border: 1px solid var(--gris-borde, #ccc); border-radius: 10px; }
+    .llaveros-nota { font-size: 12px; color: var(--gris-med); margin-top: 8px; }
+    #alert-llaveros { margin-top: 10px; }
 
     .persona-row {
       display: grid;
@@ -192,7 +200,7 @@
   <div class="card">
     <div class="vig-banner">
       <strong>👮 Acceso solo para personal de vigilancia</strong>
-      Esta página permite consultar residentes por apartamento Y registrar check-in de mudanzas (Sí/No realizada).
+      Esta página permite consultar residentes por apartamento, registrar la entrega de llaveros peatonales y el check-in de mudanzas (Sí/No realizada). Los tags vehiculares solo los asigna la administración.
     </div>
 
     <div id="alert-vig" class="alert hidden" role="alert"></div>

@@ -55,188 +55,329 @@ function checkVigilantesToken(token) {
   return String(token || '').trim() === VIGILANTES_TOKEN;
 }
 
-// Extrae vehiculos y motos del row
-function extractPlacas(rowArr) {
+// =====================================================================
+// V32 — TAGS VEHICULARES Y LLAVEROS PEATONALES
+// ---------------------------------------------------------------------
+// Antes (V1.8–V31) las funciones de tags calculaban las columnas con
+// fórmulas (61 + i*6, 85 + i*6) que no corresponden al esquema real de
+// la hoja Registros: los tags de motos y de los vehículos 3-4 se
+// escribían en columnas de bicicletas/dispositivos, cada "Guardar tags"
+// borraba el color de la bicicleta 2 y "devolver" reescribía todos los
+// tags en el vehículo 1. Ahora TODO usa este único mapa de columnas.
+// Índices 0-based del array de NUM_COLS (iguales a rowToObject()).
+// =====================================================================
+const TAG_SLOTS = [
+  { slot: 'V1', tipo: 'Vehiculo', n: 1, placa: 64,  tag: 66  },
+  { slot: 'V2', tipo: 'Vehiculo', n: 2, placa: 70,  tag: 72  },
+  { slot: 'V3', tipo: 'Vehiculo', n: 3, placa: 146, tag: 148 },
+  { slot: 'V4', tipo: 'Vehiculo', n: 4, placa: 152, tag: 154 },
+  { slot: 'M1', tipo: 'Moto',     n: 1, placa: 76,  tag: 78  },
+  { slot: 'M2', tipo: 'Moto',     n: 2, placa: 82,  tag: 84  },
+  { slot: 'M3', tipo: 'Moto',     n: 3, placa: 158, tag: 160 },
+  { slot: 'M4', tipo: 'Moto',     n: 4, placa: 164, tag: 166 },
+];
+const ENTREGAS_LOCK_TIMEOUT_MS = 30000;
+
+function normPlaca(s) {
+  return String(s || '').toUpperCase().replace(/[\s\-.]/g, '');
+}
+function normTag(s) {
+  return String(s || '').trim().toUpperCase();
+}
+
+// Slots con placa de una fila de Registros: [{slot, tipo, n, placa, tag, colTag}]
+function slotsConPlaca(rowArr) {
   const out = [];
-  for (let i = 0; i < 2; i++) {
-    const off = 61 + i*6;
-    const placa = String(rowArr[off + 3] || '').trim();
-    if (placa) {
-      out.push({ tipo: 'Vehiculo', marca: String(rowArr[off]||'').trim(), clase: String(rowArr[off+1]||'').trim(), color: String(rowArr[off+2]||'').trim(), placa, modelo: String(rowArr[off+4]||'').trim(), tag: String(rowArr[off+5]||'').trim() });
-    }
-  }
-  for (let i = 0; i < 2; i++) {
-    const off = 73 + i*6;
-    const placa = String(rowArr[off + 3] || '').trim();
-    if (placa) {
-      out.push({ tipo: 'Moto', marca: String(rowArr[off]||'').trim(), clase: String(rowArr[off+1]||'').trim(), color: String(rowArr[off+2]||'').trim(), placa, modelo: String(rowArr[off+4]||'').trim(), tag: String(rowArr[off+5]||'').trim() });
-    }
+  for (const s of TAG_SLOTS) {
+    const placa = String(rowArr[s.placa] || '').trim();
+    if (!placa) continue;
+    out.push({ slot: s.slot, tipo: s.tipo, n: s.n, placa: placa, tag: String(rowArr[s.tag] || '').trim(), colTag: s.tag });
   }
   return out;
 }
 
-// Asegura que la hoja Entregas exista con sus encabezados
-function getEntregasSheet() {
-  const ss = SpreadsheetApp.openById(SHEET_ID);
-  let sh = ss.getSheetByName(ENTREGAS_SHEET_NAME);
-  if (!sh) {
-    sh = ss.insertSheet(ENTREGAS_SHEET_NAME);
-    // v1.8 — columnas con texto (no count). Cada fila = un evento.
-    sh.appendRow(['Fecha','Tipo','N° Formulario','N° Apto','Llaveros','Tags','Placas Asignadas con Tag','Placas Devueltas con Tag','Observaciones','Admin']);
-    sh.getRange(1,1,1,10).setFontWeight('bold').setBackground('#1F5F4A').setFontColor('white');
-    sh.setFrozenRows(1);
-  }
-  return sh;
-}
-
-// ---------------------------------------------------------------------
-// LLAVEROS Y TAGS: helpers para estado actual y validación de duplicados
-// ---------------------------------------------------------------------
-
-// Devuelve la lista de llaveros actualmente asignados al apto (última asignación/devolución de llaveros).
-function getLlavesActuales(apto) {
-  try {
-    const sh = getEntregasSheet();
-    const ent = sh.getDataRange().getValues();
-    let ultimaAsignacion = null;
-    let ultimaDevolucion = null;
-    for (let i = ent.length - 1; i >= 1; i--) {
-      if (String(ent[i][3]).trim() !== apto) continue;
-      const tipo = String(ent[i][1] || '').trim();
-      const llaverosTxt = String(ent[i][4] || '').trim();
-      if (tipo === 'Llaveros Asignar' && !ultimaAsignacion && llaverosTxt) {
-        ultimaAsignacion = { fecha: ent[i][0], llaveros: llaverosTxt, obs: String(ent[i][8]||'') };
-      } else if (tipo === 'Llaveros Devolver' && !ultimaDevolucion) {
-        ultimaDevolucion = { fecha: ent[i][0], obs: String(ent[i][8]||'') };
-      }
-      if (ultimaAsignacion && ultimaDevolucion) break;
-    }
-    // Si la última acción de llaveros fue devolución, el estado actual es vacío.
-    // Si fue asignación, el estado actual es la lista de esa asignación.
-    if (ultimaDevolucion && (!ultimaAsignacion || ultimaDevolucion.fecha > ultimaAsignacion.fecha)) {
-      return { ok: true, llaveros: '', fecha: ultimaDevolucion.fecha, obs: ultimaDevolucion.obs };
-    }
-    if (ultimaAsignacion) {
-      return { ok: true, llaveros: ultimaAsignacion.llaveros, fecha: ultimaAsignacion.fecha, obs: ultimaAsignacion.obs };
-    }
-    return { ok: true, llaveros: '', fecha: null, obs: null };
-  } catch (e) {
-    return { ok: true, llaveros: '', fecha: null, obs: null };
-  }
-}
-
-// Devuelve la lista de tags actualmente asignados al apto (mapa placa -> tag) leyendo TODAS las filas de Registros.
+// Mapa placa -> tag del apto (misma forma que la versión anterior).
 function getTagsActuales(apto) {
-  try {
-    const ss = SpreadsheetApp.openById(SHEET_ID);
-    const shReg = ss.getSheetByName(SHEET_NAME);
-    const last = shReg.getLastRow();
-    if (last < 2) return { ok: true, tags: {} };
-    const data = shReg.getRange(2, 1, last - 1, NUM_COLS).getValues();
-    // Indices de cols vNTag: 61 + i*6 + 5 = 66, 72, 78, 84
-    // Indices de cols moNTag: 85 + i*6 + 5 = 90, 96, 102, 108
-    const result = {};
-    for (const row of data) {
-      if (String(row[3]).trim() !== apto) continue;
-      for (let i = 0; i < 4; i++) {
-        const vPlaca = String(row[61 + i*6 + 3] || '').trim(); // Placa del vehículo
-        const vTag = String(row[61 + i*6 + 5] || '').trim();
-        if (vPlaca && vTag) result[vPlaca] = vTag;
-        const mPlaca = String(row[85 + i*6 + 3] || '').trim(); // Placa de la moto
-        const mTag = String(row[85 + i*6 + 5] || '').trim();
-        if (mPlaca && mTag) result[mPlaca] = mTag;
-      }
-      break; // solo primer match
-    }
-    return { ok: true, tags: result };
-  } catch (e) {
-    return { ok: true, tags: {} };
+  const row = findRowByApto(apto);
+  const tags = {};
+  if (row) {
+    for (const s of slotsConPlaca(row.values)) if (s.tag) tags[s.placa] = s.tag;
   }
+  return { ok: true, tags: tags };
 }
 
-// Valida que los llaveros propuestos no estén asignados a otro apto (excepto el mismo apto).
-function validarLlaverosDuplicados(apto, llaverosArr) {
+// Tags que alguna vez se devolvieron: NO se pueden reasignar
+// (regla del portal admin: "los tags no son reutilizables").
+function tagsDevueltos(entregasData) {
+  const set = {};
+  for (let i = 1; i < entregasData.length; i++) {
+    if (String(entregasData[i][1] || '').trim() !== 'Tag Devolver') continue;
+    String(entregasData[i][7] || '').split(';').forEach(function (par) {
+      const k = par.indexOf('=');
+      const t = normTag(k >= 0 ? par.slice(k + 1) : '');
+      if (t) set[t] = true;
+    });
+  }
+  return set;
+}
+
+// Valida y escribe tags de un apto. cambios: [{placa, tag}]
+// - El vehículo se identifica por PLACA (no por posición), así funciona
+//   aunque el admin tenga la página abierta con un orden viejo.
+// - Solo se escriben las celdas de tag que cambian (setValue por celda),
+//   nunca la fila completa.
+// - Quitar un tag NO se hace aquí: se usa devolverTag().
+function asignarTags(apto, numForm, cambios, obs) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(ENTREGAS_LOCK_TIMEOUT_MS)) {
+    return { ok: false, error: 'Otro proceso está guardando. Intenta en unos segundos.' };
+  }
   try {
-    const sh = getEntregasSheet();
-    const ent = sh.getDataRange().getValues();
-    // Mapea cada llavero -> ultimo apto al que fue asignado/devuelto
-    const estadoLlaveros = {}; // llavero -> { apto, fecha, tipo }
-    for (let i = 1; i < ent.length; i++) {
-      const tipoApto = String(ent[i][1] || '').trim();
-      const aptoEvento = String(ent[i][3] || '').trim();
-      const llaverosTxt = String(ent[i][4] || '').trim();
-      const fecha = ent[i][0];
-      if (!llaverosTxt) continue;
-      if (tipoApto !== 'Llaveros Asignar' && tipoApto !== 'Llaveros Devolver') continue;
-      const llaves = llaverosTxt.split(',').map(s => s.trim()).filter(Boolean);
-      for (const llave of llaves) {
-        if (tipoApto === 'Llaveros Asignar') {
-          estadoLlaveros[llave] = { apto: aptoEvento, fecha, tipo: 'Asignar' };
-        } else if (tipoApto === 'Llaveros Devolver') {
-          if (estadoLlaveros[llave] && estadoLlaveros[llave].apto === aptoEvento) {
-            delete estadoLlaveros[llave]; // devolución libera el llavero
-          }
+    const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
+    const last = sheet.getLastRow();
+    if (last < HEADER_ROW + 1) return { ok: false, error: 'No hay registros.' };
+    const data = sheet.getRange(HEADER_ROW + 1, 1, last - HEADER_ROW, NUM_COLS).getValues();
+    let idx = -1;
+    for (let i = 0; i < data.length; i++) {
+      if (String(data[i][COL_APTO]).trim() === apto) { idx = i; break; }
+    }
+    if (idx < 0) return { ok: false, error: 'Apto ' + apto + ' no encontrado en Registros.' };
+    const slots = slotsConPlaca(data[idx]);
+
+    // Dueño actual de cada tag en TODO el conjunto
+    const duenoTag = {};
+    for (let i = 0; i < data.length; i++) {
+      const aptoRow = String(data[i][COL_APTO]).trim();
+      for (const s of slotsConPlaca(data[i])) {
+        const t = normTag(s.tag);
+        if (t) duenoTag[t] = { apto: aptoRow, placa: s.placa, mismoApto: i === idx };
+      }
+    }
+    const devueltos = tagsDevueltos(getEntregasSheet().getDataRange().getValues());
+
+    const errores = [];
+    const duplicados = [];
+    const vistos = {};
+    const plan = []; // {slot, placa, antes, despues}
+    for (const c of (cambios || [])) {
+      const placaIn = normPlaca(c.placa);
+      const tag = normTag(c.tag);
+      const s = slots.filter(function (x) { return normPlaca(x.placa) === placaIn; })[0];
+      if (!s) { errores.push('La placa ' + c.placa + ' ya no está registrada en el apto ' + apto + '. Vuelve a buscar el apto.'); continue; }
+      if (tag === normTag(s.tag)) continue;           // sin cambio
+      if (!tag) { errores.push('Para quitar el tag de ' + s.placa + ' usa el botón "Devolver" de ese vehículo.'); continue; }
+      if (vistos[tag]) { errores.push('El tag ' + tag + ' está repetido en este mismo guardado.'); continue; }
+      vistos[tag] = true;
+      const dueno = duenoTag[tag];
+      if (dueno && !(dueno.mismoApto && normPlaca(dueno.placa) === placaIn)) {
+        // En el mismo apto se permite mover un tag entre vehículos SOLO si el
+        // otro vehículo también cambia de tag en este guardado.
+        const liberado = dueno.mismoApto && (cambios || []).some(function (o) {
+          return normPlaca(o.placa) === normPlaca(dueno.placa) && normTag(o.tag) !== tag && normTag(o.tag);
+        });
+        if (!liberado) {
+          duplicados.push({ tag: tag, propuestoPara: s.placa, asignadoA: dueno.placa, aptoDelConflicto: dueno.apto });
+          continue;
         }
       }
+      if (devueltos[tag]) { errores.push('El tag ' + tag + ' ya fue devuelto antes y no se puede reutilizar.'); continue; }
+      plan.push({ s: s, antes: s.tag, despues: tag });
     }
-    // Verificar que ninguno de los llaveros propuestos esté asignado a otro apto
-    const duplicados = [];
-    for (const llave of llaverosArr) {
-      const norm = String(llave || '').trim();
-      if (!norm) continue;
-      if (estadoLlaveros[norm] && estadoLlaveros[norm].apto !== apto) {
-        duplicados.push({ llavero: norm, asignadoA: estadoLlaveros[norm].apto });
-      }
-    }
-    return { ok: duplicados.length === 0, duplicados };
-  } catch (e) {
-    return { ok: true, duplicados: [], error: String(e) };
+    if (duplicados.length) return { ok: false, error: 'Tags ya asignados a otros vehiculos:', duplicados: duplicados };
+    if (errores.length) return { ok: false, error: errores.join(' ') };
+    if (!plan.length) return { ok: true, message: 'No hay cambios de tags para guardar.', cambios: [] };
+
+    const rowNumber = HEADER_ROW + 1 + idx;
+    for (const p of plan) sheet.getRange(rowNumber, p.s.colTag + 1).setValue(p.despues);
+    sheet.getRange(rowNumber, COL_FECHA_EDIT + 1).setValue(Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'));
+
+    const txt = plan.map(function (p) { return p.s.placa + '=' + p.despues; }).join('; ');
+    const corr = plan.filter(function (p) { return p.antes; }).map(function (p) { return p.s.placa + ' antes ' + p.antes; }).join('; ');
+    const obsFinal = [obs || '', corr ? 'Corrección: ' + corr : ''].filter(Boolean).join(' · ');
+    getEntregasSheet().appendRow([new Date(), 'Tag Asignar', numForm, apto, '', txt, txt, '', obsFinal, 'admin']);
+    return { ok: true, message: 'Tags guardados: ' + plan.length + '.', cambios: plan.map(function (p) { return { placa: p.s.placa, slot: p.s.slot, antes: p.antes, despues: p.despues }; }) };
+  } finally {
+    lock.releaseLock();
   }
 }
 
-// Valida que los tags propuestos no estén asignados a otro vehículo (excepto el mismo vehículo).
-function validarTagsDuplicados(apto, tagsPropuestos) {
-  // tagsPropuestos: [{placa, tag, tipo: 'Vehiculo'|'Moto', index: 1-4}]
+// Devuelve (libera) el tag de UN vehículo, identificado por placa.
+function devolverTag(apto, numForm, placa, obs) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(ENTREGAS_LOCK_TIMEOUT_MS)) {
+    return { ok: false, error: 'Otro proceso está guardando. Intenta en unos segundos.' };
+  }
   try {
-    const ss = SpreadsheetApp.openById(SHEET_ID);
-    const shReg = ss.getSheetByName(SHEET_NAME);
-    const last = shReg.getLastRow();
-    if (last < 2) return { ok: true, duplicados: [] };
-    const data = shReg.getRange(2, 1, last - 1, NUM_COLS).getValues();
-    // Mapa: tag -> { apto, placa, tipo }
-    const estadoTags = {};
-    for (const row of data) {
-      const aptoRow = String(row[3]).trim();
-      for (let i = 0; i < 4; i++) {
-        const vPlaca = String(row[61 + i*6 + 3] || '').trim();
-        const vTag = String(row[61 + i*6 + 5] || '').trim();
-        if (vPlaca && vTag) estadoTags[vTag] = { apto: aptoRow, placa: vPlaca, tipo: 'Vehiculo' };
-        const mPlaca = String(row[85 + i*6 + 3] || '').trim();
-        const mTag = String(row[85 + i*6 + 5] || '').trim();
-        if (mPlaca && mTag) estadoTags[mTag] = { apto: aptoRow, placa: mPlaca, tipo: 'Moto' };
-      }
-    }
-    // Verificar que ninguno de los tags propuestos esté en otro vehículo
-    const duplicados = [];
-    for (const t of tagsPropuestos) {
-      const tagNorm = String(t.tag || '').trim();
-      const placaNorm = String(t.placa || '').trim();
-      if (!tagNorm || !placaNorm) continue;
-      if (estadoTags[tagNorm] && estadoTags[tagNorm].placa !== placaNorm) {
-        duplicados.push({ tag: tagNorm, propuestoPara: placaNorm, asignadoA: estadoTags[tagNorm].placa, aptoDelConflicto: estadoTags[tagNorm].apto });
-      }
-    }
-    return { ok: duplicados.length === 0, duplicados };
-  } catch (e) {
-    return { ok: true, duplicados: [], error: String(e) };
+    const row = findRowByApto(apto);
+    if (!row) return { ok: false, error: 'Apto ' + apto + ' no encontrado en Registros.' };
+    const s = slotsConPlaca(row.values).filter(function (x) { return normPlaca(x.placa) === normPlaca(placa); })[0];
+    if (!s) return { ok: false, error: 'La placa ' + placa + ' no está registrada en el apto ' + apto + '.' };
+    if (!s.tag) return { ok: false, error: 'El vehículo ' + s.placa + ' no tiene tag asignado.' };
+    const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
+    sheet.getRange(row.rowNumber, s.colTag + 1).setValue('');
+    sheet.getRange(row.rowNumber, COL_FECHA_EDIT + 1).setValue(Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'));
+    getEntregasSheet().appendRow([new Date(), 'Tag Devolver', numForm, apto, '', '', '', s.placa + '=' + s.tag, obs || '', 'admin']);
+    return { ok: true, message: 'Tag ' + s.tag + ' devuelto para ' + s.placa + '.' };
+  } finally {
+    lock.releaseLock();
   }
 }
 
-// Devuelve la lista completa de eventos del apto (hoja Entregas) ordenados del más reciente al más antiguo.
+// Escrituras que NO son del admin (formulario público, portal del residente):
+// los tags se conservan por PLACA y nunca se toman del payload.
+// Si un vehículo con tag desaparece (el residente lo quitó o cambió la placa),
+// su tag se registra como devuelto para que no se reutilice.
+// Devuelve la lista de tags liberados [{placa, tag}].
+function preservarTags(newRow, oldRow) {
+  const previos = {};
+  if (oldRow) {
+    for (const s of slotsConPlaca(oldRow)) if (s.tag) previos[normPlaca(s.placa)] = { placa: s.placa, tag: s.tag };
+  }
+  const usados = {};
+  for (const s of TAG_SLOTS) {
+    const p = normPlaca(newRow[s.placa]);
+    const prev = p ? previos[p] : null;
+    newRow[s.tag] = prev ? prev.tag : '';
+    if (prev) usados[p] = true;
+  }
+  return Object.keys(previos).filter(function (k) { return !usados[k]; }).map(function (k) { return previos[k]; });
+}
+
+function registrarTagsLiberados(liberados, numForm, apto, motivo) {
+  if (!liberados || !liberados.length) return;
+  try {
+    getEntregasSheet().appendRow([new Date(), 'Tag Devolver', numForm, apto, '', '', '',
+      liberados.map(function (l) { return l.placa + '=' + l.tag; }).join('; '), motivo, 'sistema']);
+  } catch (e) { Logger.log('registrarTagsLiberados: ' + e); }
+}
+
+// ---------------------------------------------------------------------
+// LLAVEROS PEATONALES — solo números, únicos en todo el conjunto.
+// Los llaveros son del propietario: no hay devoluciones. Cada fila
+// "Llaveros Asignar" de Entregas guarda la lista COMPLETA del apto;
+// la última fila del apto manda (una corrección del admin que quita un
+// número lo libera).
+// ---------------------------------------------------------------------
+
+// Lectura tolerante de lo ya guardado: "K-001" -> "1", "K-002-2000" -> "2", "007" -> "7".
+function leerLlaverosGuardados(txt) {
+  const out = [];
+  String(txt || '').split(/[,;\s]+/).forEach(function (raw) {
+    const m = String(raw).trim().toUpperCase().match(/^(?:K-?)?0*(\d+)(?:-.*)?$/);
+    if (m) out.push(String(parseInt(m[1], 10)));
+  });
+  return out;
+}
+
+// Entrada nueva (admin o vigilante): estricta.
+function parseLlaverosEntrada(txt) {
+  const partes = String(txt || '').split(/[,;\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+  const malos = partes.filter(function (p) { return !/^\d{1,6}$/.test(p) || parseInt(p, 10) === 0; });
+  if (malos.length) {
+    return { ok: false, error: 'Los llaveros solo llevan números (sin letras ni guiones). Revisa: ' + malos.join(', ') };
+  }
+  const nums = [];
+  const repetidos = [];
+  partes.forEach(function (p) {
+    const n = String(parseInt(p, 10));
+    if (nums.indexOf(n) !== -1) { if (repetidos.indexOf(n) === -1) repetidos.push(n); } else nums.push(n);
+  });
+  if (repetidos.length) return { ok: false, error: 'Número(s) repetido(s) en la misma lista: ' + repetidos.join(', ') };
+  return { ok: true, nums: nums };
+}
+
+// Estado de todos los llaveros: { porApto: {apto: [nums]}, dueno: {num: apto} }
+function estadoLlaveros() {
+  const ent = getEntregasSheet().getDataRange().getValues();
+  const porApto = {};
+  for (let i = 1; i < ent.length; i++) {
+    const tipo = String(ent[i][1] || '').trim();
+    const apto = String(ent[i][3] || '').trim();
+    if (!apto) continue;
+    if (tipo === 'Llaveros Asignar') porApto[apto] = leerLlaverosGuardados(ent[i][4]);
+    else if (tipo === 'Llaveros Devolver') porApto[apto] = [];
+  }
+  const dueno = {};
+  Object.keys(porApto).forEach(function (a) { porApto[a].forEach(function (n) { dueno[n] = a; }); });
+  return { porApto: porApto, dueno: dueno };
+}
+
+function getLlavesActuales(apto) {
+  try {
+    const lista = estadoLlaveros().porApto[String(apto).trim()] || [];
+    return { ok: true, llaveros: lista.join(', '), lista: lista };
+  } catch (e) {
+    return { ok: true, llaveros: '', lista: [] };
+  }
+}
+
+function conflictosLlaveros(apto, nums, dueno) {
+  return nums.filter(function (n) { return dueno[n] && dueno[n] !== apto; })
+             .map(function (n) { return { llavero: n, asignadoA: dueno[n] }; });
+}
+
+// Admin: reemplaza la lista completa del apto (sirve para corregir errores).
+function guardarLlaverosAdmin(apto, numForm, txt, obs) {
+  const p = parseLlaverosEntrada(txt);
+  if (!p.ok) return p;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(ENTREGAS_LOCK_TIMEOUT_MS)) {
+    return { ok: false, error: 'Otro proceso está registrando llaveros. Intenta en unos segundos.' };
+  }
+  try {
+    const est = estadoLlaveros();
+    const dup = conflictosLlaveros(apto, p.nums, est.dueno);
+    if (dup.length) return { ok: false, error: 'Llaveros ya registrados en otros apartamentos:', duplicados: dup };
+    const antes = est.porApto[apto] || [];
+    const quitados = antes.filter(function (n) { return p.nums.indexOf(n) === -1; });
+    const obsFinal = [obs || '', quitados.length ? 'Corrección: se quitan ' + quitados.join(', ') : ''].filter(Boolean).join(' · ');
+    getEntregasSheet().appendRow([new Date(), 'Llaveros Asignar', numForm, apto, p.nums.join(', '), '', '', '', obsFinal, 'admin']);
+    return { ok: true, message: 'Llaveros guardados: ' + p.nums.length + '.', lista: p.nums };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Vigilante: SOLO agrega números nuevos a la lista del apto.
+function vigilanteEntregarLlaveros(data) {
+  const apto = String(data.apto || '').trim();
+  const vigilante = String(data.vigilante || '').trim().substring(0, 100);
+  const recibe = String(data.recibe || '').trim().substring(0, 100);
+  if (!apto) return { ok: false, error: 'Falta N° de apartamento.' };
+  if (!vigilante) return { ok: false, error: 'Escribe tu nombre (vigilante) antes de registrar la entrega.' };
+  const p = parseLlaverosEntrada(data.llaveros);
+  if (!p.ok) return p;
+  if (!p.nums.length) return { ok: false, error: 'Escribe el número del llavero que vas a entregar.' };
+  const row = findRowByApto(apto);
+  if (!row) return { ok: false, error: 'No existe registro para el apartamento ' + apto + '.' };
+  const numForm = String(row.values[COL_NUM_FORM] || '');
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(ENTREGAS_LOCK_TIMEOUT_MS)) {
+    return { ok: false, error: 'Otro vigilante está registrando. Intenta en unos segundos.' };
+  }
+  try {
+    const est = estadoLlaveros();
+    const actuales = est.porApto[apto] || [];
+    const yaEsteApto = p.nums.filter(function (n) { return actuales.indexOf(n) !== -1; });
+    if (yaEsteApto.length) {
+      return { ok: false, error: 'Ya registrado(s) en este apartamento: ' + yaEsteApto.join(', ') + '.' };
+    }
+    const dup = conflictosLlaveros(apto, p.nums, est.dueno);
+    if (dup.length) return { ok: false, error: 'Llaveros ya registrados en otros apartamentos:', duplicados: dup };
+    const lista = actuales.concat(p.nums);
+    const obs = 'Entrega en portería: ' + p.nums.join(', ') + (recibe ? ' · Recibe: ' + recibe : '');
+    getEntregasSheet().appendRow([new Date(), 'Llaveros Asignar', numForm, apto, lista.join(', '), '', '', '', obs, 'Vigilante: ' + vigilante]);
+    return { ok: true, message: 'Entrega registrada: ' + p.nums.join(', ') + '.', lista: lista, nuevos: p.nums };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Historial del apto (hoja Entregas), del más reciente al más antiguo.
 function getHistorialApto(apto) {
   try {
-    const sh = getEntregasSheet();
-    const ent = sh.getDataRange().getValues();
+    const ent = getEntregasSheet().getDataRange().getValues();
     const eventos = [];
     for (let i = 1; i < ent.length; i++) {
       if (String(ent[i][3]).trim() !== apto) continue;
@@ -246,10 +387,11 @@ function getHistorialApto(apto) {
         numForm: String(ent[i][2] || '').trim(),
         llaveros: String(ent[i][4] || '').trim(),
         tags: String(ent[i][5] || '').trim(),
+        devueltos: String(ent[i][7] || '').trim(),
         obs: String(ent[i][8] || '').trim(),
+        por: String(ent[i][9] || '').trim(),
       });
     }
-    // Ordenar del más reciente al más antiguo
     eventos.reverse();
     return eventos;
   } catch (e) {
@@ -257,48 +399,17 @@ function getHistorialApto(apto) {
   }
 }
 
-// Escribe los tags en las cols vNTag/moNTag del Sheet Registros para el apto dado.
-function escribirTagsEnRegistro(numForm, apto, tagsArr) {
-  // tagsArr: [{placa, tag, tipo, index}]
-  try {
-    const ss = SpreadsheetApp.openById(SHEET_ID);
-    const shReg = ss.getSheetByName(SHEET_NAME);
-    const last = shReg.getLastRow();
-    if (last < 2) return { ok: false, error: 'No hay registros.' };
-    const data = shReg.getRange(2, 1, last - 1, NUM_COLS).getValues();
-    let targetRow = -1;
-    let rowValues = null;
-    for (let i = 0; i < data.length; i++) {
-      if (String(data[i][3]).trim() === apto) {
-        targetRow = i + 2; // 1-based + 1 (header)
-        rowValues = data[i].slice();
-        break;
-      }
-    }
-    if (targetRow < 0) return { ok: false, error: 'Apto ' + apto + ' no encontrado en Registros.' };
-    // Limpiar todos los tags actuales de veh y motos
-    for (let i = 0; i < 4; i++) {
-      rowValues[61 + i*6 + 5] = ''; // vNTag
-      rowValues[85 + i*6 + 5] = ''; // moNTag
-    }
-    // Escribir los nuevos tags
-    for (const t of tagsArr) {
-      const idx = parseInt(t.index, 10);
-      const tagNorm = String(t.tag || '').trim();
-      if (!idx || idx < 1 || idx > 4 || !tagNorm) continue;
-      if (t.tipo === 'Vehiculo') {
-        rowValues[61 + (idx-1)*6 + 5] = tagNorm;
-      } else if (t.tipo === 'Moto') {
-        rowValues[85 + (idx-1)*6 + 5] = tagNorm;
-      }
-    }
-    // Actualizar fechaEdicion (col idx 2)
-    rowValues[2] = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss');
-    shReg.getRange(targetRow, 1, 1, NUM_COLS).setValues([rowValues]);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: String(e) };
+// Asegura que la hoja Entregas exista con sus encabezados
+function getEntregasSheet() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  let sh = ss.getSheetByName(ENTREGAS_SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(ENTREGAS_SHEET_NAME);
+    sh.appendRow(['Fecha','Tipo','N° Formulario','N° Apto','Llaveros','Tags','Placas Asignadas con Tag','Placas Devueltas con Tag','Observaciones','Registrado por']);
+    sh.getRange(1,1,1,10).setFontWeight('bold').setBackground('#1F5F4A').setFontColor('white');
+    sh.setFrozenRows(1);
   }
+  return sh;
 }
 
 // ---------------------------------------------------------------------
@@ -362,12 +473,11 @@ function doGet(e) {
       const obj = rowToObject(row.values, row.rowNumber);
       // Deriva placas desde rowToObject (mismo patrón que vigilantesLookup v1.5)
       // en lugar del helper extractPlacas, que driftea en deploy y devuelve vacío.
+      // V32: cada vehículo lleva su "slot" (V1..V4, M1..M4) según TAG_SLOTS.
       const placas = [
-        ...(obj.vehiculos || []).filter(v => v && String(v.placa || '').trim())
-          .map(v => ({ tipo: 'Vehiculo', marca: v.marca, clase: v.tipo, color: v.color, placa: v.placa, modelo: v.modelo, tag: v.tag })),
-        ...(obj.motos || []).filter(m => m && String(m.placa || '').trim())
-          .map(m => ({ tipo: 'Moto', marca: m.marca, clase: m.tipo, color: m.color, placa: m.placa, modelo: m.modelo, tag: m.tag })),
-      ];
+        ...(obj.vehiculos || []).map((v, i) => ({ slot: 'V' + (i + 1), tipo: 'Vehiculo', marca: v.marca, clase: v.tipo, color: v.color, placa: v.placa, modelo: v.modelo, tag: v.tag })),
+        ...(obj.motos || []).map((m, i) => ({ slot: 'M' + (i + 1), tipo: 'Moto', marca: m.marca, clase: m.tipo, color: m.color, placa: m.placa, modelo: m.modelo, tag: m.tag })),
+      ].filter(v => String(v.placa || '').trim());
 
       // Buscar ultimo registro de entregas para este apto
       let asignacion = null;
@@ -429,6 +539,7 @@ function doGet(e) {
         motos: motos,
         mascotas: mascotas,
         parqueaderos: parqueaderos,
+        llaveros: getLlavesActuales(apto).lista,  // V32
       });
     }
 
@@ -506,128 +617,49 @@ function doPost(e) {
 
     // Endpoints administrativos (requieren token)
     const action = String(payload.action || '').trim();
-    // Compatibilidad: asignarDispositivos → llamar actualizarEntrega con llaveros_asignar
-    if (action === 'asignarDispositivos') {
-      if (!checkAdminToken(payload.token)) return jsonOut({ ok: false, error: 'Token invalido.' });
-      const numForm = String(payload.numForm || '').trim();
-      const apto = String(payload.apto || '').trim();
-      const llaveros = parseInt(payload.llaveros || 0, 10);
-      const sh = getEntregasSheet();
-      const obs = String(payload.obs || '').trim();
-      // Generar llaveros placeholder tipo K-001..K-00N
-      const llavesAuto = [];
-      for (let i = 1; i <= llaveros; i++) {
-        llavesAuto.push('K-' + String(i).padStart(3, '0') + '-' + apto);
-      }
-      sh.appendRow([new Date(), 'Llaveros Asignar', numForm, apto, llavesAuto.join(', '), '', '', '', obs, 'admin']);
-      return jsonOut({ ok: true, message: 'Entrega registrada (compatibilidad).' });
+    // V32: endpoints legados (sin uso en el frontend) que creaban llaveros
+    // tipo "K-001-apto" sin ninguna validación. Se desactivan.
+    if (action === 'asignarDispositivos' || action === 'devolverDispositivos') {
+      return jsonOut({ ok: false, error: 'Acción obsoleta. Usa el portal de administración.' });
     }
-    // Compatibilidad: devolverDispositivos → llaveros_devolver
-    if (action === 'devolverDispositivos') {
-      if (!checkAdminToken(payload.token)) return jsonOut({ ok: false, error: 'Token invalido.' });
-      const numForm = String(payload.numForm || '').trim();
-      const apto = String(payload.apto || '').trim();
-      const sh = getEntregasSheet();
-      const obs = String(payload.obs || '').trim();
-      sh.appendRow([new Date(), 'Llaveros Devolver', numForm, apto, '', '', '', '', obs, 'admin']);
-      return jsonOut({ ok: true, message: 'Devolucion registrada (compatibilidad).' });
-    }
-    // v1.8: endpoint unificado actualizarEntrega con 5 tipos
+    // V32: endpoint unificado de administración para llaveros y tags
     if (action === 'actualizarEntrega') {
       if (!checkAdminToken(payload.token)) return jsonOut({ ok: false, error: 'Token invalido.' });
-      const numForm = String(payload.numForm || '').trim();
       const apto = String(payload.apto || '').trim();
       const tipo = String(payload.tipo || '').trim();
-      const obs = String(payload.obs || '').trim();
-      const sh = getEntregasSheet();
-
+      const obs = String(payload.obs || '').trim().substring(0, 300);
       if (!apto) return jsonOut({ ok: false, error: 'Falta N° de apartamento.' });
       if (!tipo) return jsonOut({ ok: false, error: 'Falta tipo de evento.' });
+      const reg = findRowByApto(apto);
+      if (!reg) return jsonOut({ ok: false, error: 'No existe registro para el apartamento ' + apto + '.' });
+      const numForm = String(reg.values[COL_NUM_FORM] || '');
 
-      // LLAVEROS_ASIGNAR
       if (tipo === 'llaveros_asignar') {
-        const llaverosTxt = String(payload.llaveros || '').trim();
-        if (!llaverosTxt) return jsonOut({ ok: false, error: 'Falta lista de llaveros.' });
-        const llaverosArr = llaverosTxt.split(',').map(s => s.trim()).filter(Boolean);
-        const valid = validarLlaverosDuplicados(apto, llaverosArr);
-        if (!valid.ok) {
-          return jsonOut({ ok: false, error: 'Llaveros ya asignados a otros apartamentos:', duplicados: valid.duplicados });
-        }
-        sh.appendRow([new Date(), 'Llaveros Asignar', numForm, apto, llaverosTxt, '', '', '', obs, 'admin']);
-        return jsonOut({ ok: true, message: 'Llaveros asignados: ' + llaverosArr.length + ' items.' });
+        return jsonOut(guardarLlaverosAdmin(apto, numForm, payload.llaveros, obs));
       }
-
-      // LLAVEROS_DEVOLVER
       if (tipo === 'llaveros_devolver') {
-        sh.appendRow([new Date(), 'Llaveros Devolver', numForm, apto, '', '', '', '', obs, 'admin']);
-        return jsonOut({ ok: true, message: 'Devolucion de llaveros registrada.' });
+        return jsonOut({ ok: false, error: 'Los llaveros son del propietario y no se devuelven. Para corregir un error, edita la lista y guarda.' });
       }
-
-      // TAG_ASIGNAR (escribe los N° Tag en cols vNTag/moNTag del Sheet Registros + fila en Entregas)
       if (tipo === 'tag_asignar') {
         const tagsArr = Array.isArray(payload.tags) ? payload.tags : [];
         if (tagsArr.length === 0) return jsonOut({ ok: false, error: 'Falta lista de tags.' });
-        const valid = validarTagsDuplicados(apto, tagsArr);
-        if (!valid.ok) {
-          return jsonOut({ ok: false, error: 'Tags ya asignados a otros vehiculos:', duplicados: valid.duplicados });
-        }
-        const wresult = escribirTagsEnRegistro(numForm, apto, tagsArr);
-        if (!wresult.ok) return jsonOut(wresult);
-        // Construir texto para hoja Entregas: "PFM367=T-001; EJP61H=T-002"
-        const tagsTxt = tagsArr.filter(t => String(t.tag||'').trim()).map(t => t.placa + '=' + t.tag).join('; ');
-        sh.appendRow([new Date(), 'Tag Asignar', numForm, apto, '', tagsTxt, tagsTxt, '', obs, 'admin']);
-        return jsonOut({ ok: true, message: 'Tags asignados: ' + tagsArr.length + ' items.' });
+        return jsonOut(asignarTags(apto, numForm, tagsArr.map(function (t) { return { placa: t.placa, tag: t.tag }; }), obs));
       }
-
-      // TAG_REASIGNAR (mueve un tag de un vehículo a otro — libera viejo, asigna nuevo)
-      if (tipo === 'tag_reasignar') {
-        const placaOrigen = String(payload.placaOrigen || '').trim();
-        const placaDestino = String(payload.placaDestino || '').trim();
-        const tagNuevo = String(payload.tagNuevo || '').trim();
-        if (!placaOrigen || !placaDestino || !tagNuevo) {
-          return jsonOut({ ok: false, error: 'Faltan placaOrigen, placaDestino o tagNuevo.' });
-        }
-        // Validar: tagNuevo no debe estar en otro vehículo
-        const valid = validarTagsDuplicados(apto, [{placa: placaDestino, tag: tagNuevo, tipo: 'Vehiculo', index: 1}]);
-        if (!valid.ok) {
-          return jsonOut({ ok: false, error: 'Tag ya asignado a otro vehiculo:', duplicados: valid.duplicados });
-        }
-        // Leer tags actuales del apto
-        const current = getTagsActuales(apto);
-        const nuevos = [];
-        for (const [placa, tag] of Object.entries(current.tags || {})) {
-          if (placa === placaOrigen) {
-            // Esta es la placa vieja, NO incluir (tag se libera)
-          } else if (placa === placaDestino) {
-            nuevos.push({ placa, tag: tagNuevo, tipo: 'Vehiculo', index: 1 });
-          } else {
-            nuevos.push({ placa, tag, tipo: 'Vehiculo', index: 1 });
-          }
-        }
-        nuevos.push({ placa: placaDestino, tag: tagNuevo, tipo: 'Vehiculo', index: 1 });
-        const wresult = escribirTagsEnRegistro(numForm, apto, nuevos);
-        if (!wresult.ok) return jsonOut(wresult);
-        const tagsTxt = nuevos.filter(t => t.tag).map(t => t.placa + '=' + t.tag).join('; ');
-        sh.appendRow([new Date(), 'Tag Reasignar', numForm, apto, '', tagsTxt, placaOrigen + '→' + placaDestino + '=' + tagNuevo, '', obs, 'admin']);
-        return jsonOut({ ok: true, message: 'Tag reasignado: ' + placaOrigen + ' → ' + placaDestino + ' = ' + tagNuevo });
-      }
-
-      // TAG_DEVOLVER (limpia la col vNTag/moNTag del vehículo y registra)
       if (tipo === 'tag_devolver') {
         const placa = String(payload.placa || '').trim();
         if (!placa) return jsonOut({ ok: false, error: 'Falta placa del vehiculo.' });
-        const current = getTagsActuales(apto);
-        const nuevos = [];
-        for (const [pl, tag] of Object.entries(current.tags || {})) {
-          if (pl !== placa) nuevos.push({ placa: pl, tag, tipo: 'Vehiculo', index: 1 });
-        }
-        const wresult = escribirTagsEnRegistro(numForm, apto, nuevos);
-        if (!wresult.ok) return jsonOut(wresult);
-        sh.appendRow([new Date(), 'Tag Devolver', numForm, apto, '', '', '', placa + '=' + (current.tags[placa]||''), obs, 'admin']);
-        return jsonOut({ ok: true, message: 'Tag devuelto para ' + placa });
+        return jsonOut(devolverTag(apto, numForm, placa, obs));
       }
-
+      if (tipo === 'tag_reasignar') {
+        return jsonOut({ ok: false, error: 'Los tags no se reasignan: devuelve el tag del vehículo anterior y asigna uno nuevo.' });
+      }
       return jsonOut({ ok: false, error: 'Tipo de evento no reconocido: ' + tipo });
+    }
+
+    // ==== V32 — VIGILANTE: entrega de llaveros (solo agrega, nunca quita) ====
+    if (action === 'vigilanteEntregarLlaveros') {
+      if (!checkVigilantesToken(payload.token)) return jsonOut({ ok: false, error: 'Token invalido.' });
+      return jsonOut(vigilanteEntregarLlaveros(payload));
     }
 
     // ==== MUDANZAS — reservar ====
@@ -717,6 +749,12 @@ function submitRecord(data) {
   const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
   const editMode = data.editMode === true || String(data.editMode) === 'true';
   const submittedNumForm = String(data.numForm || '').trim();
+  // V32: edición desde el portal de administración (sin correo al residente)
+  const adminEdit = data.adminEdit === true || String(data.adminEdit) === 'true';
+  if (adminEdit && (!editMode || !checkAdminToken(data.adminToken))) {
+    return { ok: false, error: 'Edición de administración no autorizada. Vuelve a entrar desde el portal de administración.' };
+  }
+  let valoresPrevios = null; // V32: para conservar tags por placa
 
   let targetRow;       // número de fila en Sheets (1-based)
   let assignedNumForm; // número de formulario que se va a guardar
@@ -731,6 +769,7 @@ function submitRecord(data) {
     targetRow = found.rowNumber;
     assignedNumForm = submittedNumForm;
     fechaRegistroOriginal = found.values[COL_FECHA_REG];
+    valoresPrevios = found.values;
   } else {
     // Modo creación: validar que NO exista ya un registro con ese N° Apto
     const existing = findRowByApto(apto);
@@ -745,7 +784,22 @@ function submitRecord(data) {
 
   // Construir el array de valores
   const row = buildRowFromPayload(data, assignedNumForm, fechaRegistroOriginal);
+  // V32: los tags solo los asigna la administración (actualizarEntrega).
+  // Aquí se ignoran los del payload y se conservan los existentes por placa.
+  const tagsLiberados = preservarTags(row, valoresPrevios);
   sheet.getRange(targetRow, 1, 1, NUM_COLS).setValues([row]);
+  registrarTagsLiberados(tagsLiberados, assignedNumForm, apto, 'Vehículo retirado o cambiado en el formulario');
+
+  if (adminEdit) {
+    try {
+      getEntregasSheet().appendRow([new Date(), 'Registro Editado', assignedNumForm, apto, '', '', '', '', 'Edición desde el portal de administración (sin correo al residente)', 'admin']);
+    } catch (e) { Logger.log('submitRecord adminEdit log: ' + e); }
+    return {
+      ok: true, numForm: assignedNumForm, apto: apto, editMode: true, adminEdit: true,
+      rowNumber: targetRow, emailSent: false, emailSkipped: true, emailWarning: null,
+      message: 'Registro actualizado por la administración. No se envió correo al residente.'
+    };
+  }
 
   // Enviar email de confirmación al residente (CC admin). No bloqueante: si falla,
   // el registro SIGUE creado y el cliente ve la success-card con el numForm.
@@ -2517,9 +2571,13 @@ function registrarResidente(data) {
     setMascota(newRow, 167, mascotas[2] || {});
     setMascota(newRow, 177, mascotas[3] || {});
 
+    // V32: los tags no los escribe el residente; se conservan por placa
+    const tagsLiberados = preservarTags(newRow, row.values);
+
     // Escribir
     const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
     sheet.getRange(row.rowNumber, 1, 1, NUM_COLS).setValues([newRow]);
+    registrarTagsLiberados(tagsLiberados, String(row.values[COL_NUM_FORM] || ''), apto, 'Vehículo retirado o cambiado en el portal del residente');
     return {
       ok: true,
       slotAsignado: slotAsignado,
@@ -2626,6 +2684,9 @@ function clearResidente(data) {
 
     const sheet = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_NAME);
     sheet.getRange(row.rowNumber, 1, 1, NUM_COLS).setValues([newRow]);
+    // V32: los tags de los vehículos borrados quedan registrados como devueltos
+    registrarTagsLiberados(slotsConPlaca(row.values).filter(function (x) { return x.tag; }),
+      String(row.values[COL_NUM_FORM] || ''), apto, 'Datos del residente eliminados por el propietario');
     Logger.log('[clearResidente] ' + String(row.values[COL_NUM_FORM] || '') + ' apto ' + apto + ' cc ' + cc + ' secciones 5/5.1/6/7/9/10 eliminadas');
     return { ok: true, message: 'Datos del residente eliminados correctamente.' };
   } finally {

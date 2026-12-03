@@ -865,7 +865,7 @@
       '<div class="row row-3">' +
         ['Marca','Tipo','Color','Placa','Modelo'].map(f =>
           '<div class="field"><label>' + f + '</label><input type="text" id="v' + i + f + '"></div>').join('') +
-        '<div class="field"><label>N° Tag</label><input type="text" id="v' + i + 'Tag"></div>' +
+        '<div class="field"><label>N° Tag</label><input type="text" id="v' + i + 'Tag" readonly tabindex="-1" placeholder="Lo asigna la administración" title="El N° Tag lo asigna la administración"></div>' +
       '</div>';
   }
   document.getElementById('vehiculos-container').innerHTML = html;
@@ -877,7 +877,7 @@
       '<div class="row row-3">' +
         ['Marca','Tipo','Color','Placa','Modelo'].map(f =>
           '<div class="field"><label>' + f + '</label><input type="text" id="mo' + i + f + '"></div>').join('') +
-        '<div class="field"><label>N° Tag</label><input type="text" id="mo' + i + 'Tag"></div>' +
+        '<div class="field"><label>N° Tag</label><input type="text" id="mo' + i + 'Tag" readonly tabindex="-1" placeholder="Lo asigna la administración" title="El N° Tag lo asigna la administración"></div>' +
       '</div>';
   }
   document.getElementById('motos-container').innerHTML = html;

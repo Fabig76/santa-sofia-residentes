@@ -20,7 +20,7 @@
     .admin-banner strong { font-size: 16px; display: block; margin-bottom: 4px; }
     .vehiculo-row {
       display: grid;
-      grid-template-columns: 32px 1fr 130px 100px;
+      grid-template-columns: 32px 1fr 130px 110px;
       gap: 12px;
       align-items: center;
       padding: 10px 14px;
@@ -47,6 +47,17 @@
       color: var(--gris-med);
       text-align: center;
     }
+    /* V32: botón Devolver por vehículo */
+    .vehiculo-row .btn-devolver-tag {
+      min-height: 36px; padding: 4px 10px; font-size: 12px; border-radius: 18px;
+      border: 1px solid var(--gris-borde); background: transparent; color: var(--gris-tx); cursor: pointer;
+    }
+    .vehiculo-row .btn-devolver-tag:hover { background: var(--err-fondo, #FDECEA); color: var(--err, #B3261E); }
+    @media (max-width: 560px) {
+      .vehiculo-row { grid-template-columns: 28px 1fr; }
+      .vehiculo-row input[type="text"], .vehiculo-row .vehiculo-tag-actual { grid-column: 2; }
+    }
+    .resumen-acciones { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
     .textarea-llaves {
       width: 100%;
       min-height: 50px;
@@ -211,12 +222,11 @@
     <div id="seccion-tags" class="seccion-admin" style="display:none;">
       <h3>🏷️ Tags vehiculares <span class="contador" id="vehiculos-count">0</span></h3>
       <div class="help-box info">
-        ℹ️ Cada vehículo tiene su propio N° Tag. Los tags no son reutilizables: cuando un vehículo se va, el tag se marca como devuelto y no se reasigna.
+        ℹ️ Cada vehículo tiene su propio N° Tag y solo la administración lo asigna. Los tags no son reutilizables: cuando un vehículo se va, usa <strong>Devolver</strong> en ese vehículo y el tag queda bloqueado. Para corregir un tag mal escrito, escribe el correcto y guarda.
       </div>
       <div id="vehiculos-container"></div>
       <div class="btn-area">
         <div class="msg" id="tags-msg"></div>
-        <button type="button" class="btn btn-secondary" id="btnDevolverTags">↩ Marcar devolución de tag</button>
         <button type="button" class="btn btn-primary" id="btnGuardarTags">💾 Guardar tags</button>
       </div>
     </div>
@@ -225,17 +235,16 @@
     <div id="seccion-llaves" class="seccion-admin" style="display:none;">
       <h3>🔑 Llaveros peatonales <span class="contador" id="llaves-count">0</span></h3>
       <div class="help-box info">
-        ℹ️ Los llaveros son genéricos. Cada K-NNN puede asignarse a cualquier apto, pero no puede estar duplicado simultáneamente. Separa los números con coma.
+        ℹ️ Los llaveros llevan solo números (sin letras) y son del propietario: no se devuelven. Un número registrado en un apartamento no se puede registrar en otro. Separa los números con coma. Para corregir un error, edita la lista y guarda. Los vigilantes también pueden registrar entregas desde su portal.
       </div>
       <div class="field">
         <label>Llaveros asignados actualmente</label>
-        <textarea id="llaveros-textarea" class="textarea-llaves" placeholder="Ej: K-001, K-002, K-003"></textarea>
+        <textarea id="llaveros-textarea" class="textarea-llaves" placeholder="Ej: 15, 16, 230" inputmode="numeric"></textarea>
         <div class="err-msg"></div>
       </div>
       <div style="font-size:12px; color:var(--gris-med); margin-top:6px;" id="llaveros-historial"></div>
       <div class="btn-area">
         <div class="msg" id="llaveros-msg"></div>
-        <button type="button" class="btn btn-secondary" id="btnDevolverLlaves">↩ Devolución total</button>
         <button type="button" class="btn btn-primary" id="btnGuardarLlaves">💾 Guardar llaveros</button>
       </div>
     </div>

@@ -620,6 +620,11 @@ async function enviarFormulario() {
   state.submitting = true;
 
   const payload = recolectar();
+  // V32: edición hecha desde el portal de administración (sin correo al residente)
+  if (ADMIN_EDIT && state.mode === 'edit') {
+    payload.adminEdit = true;
+    payload.adminToken = ADMIN_EDIT.token;
+  }
 
   const btn = $('#btnEnviar');
   btn.disabled = true;
@@ -651,7 +656,13 @@ $('#btnEnviar').addEventListener('click', enviarFormulario);
 function mostrarExito(data) {
   $('#form-card').classList.add('hidden');
   $('#success-card').classList.remove('hidden');
-  if (data.editMode) {
+  if (data.adminEdit) {
+    $('#success-title').textContent = '¡Registro actualizado por la administración!';
+    $('#success-num-form').textContent = data.numForm;
+    $('#success-advice').innerHTML = 'No se envió correo al residente. El cambio quedó en el historial del apartamento.<br><br>' +
+      '<a class="btn btn-primary" href="admin.html">← Volver a administración</a>';
+    try { sessionStorage.removeItem('ss-admin-edit'); } catch (e) {}
+  } else if (data.editMode) {
     $('#success-title').textContent = '¡Registro actualizado!';
     $('#success-num-form').textContent = data.numForm;
     $('#success-advice').innerHTML = '<strong>N° de formulario:</strong> ' + escapeHtml(data.numForm) + ' (sigue siendo el mismo).';
@@ -1346,4 +1357,47 @@ function escapeHtml(s) {
 // Init módulo M cuando carga el DOM
 document.addEventListener('DOMContentLoaded', () => {
   if (typeof M !== 'undefined' && M.bindEvents) M.bindEvents();
+  if (new URLSearchParams(location.search).get('modo') === 'admin') iniciarEdicionAdmin();
 });
+
+// ============================================================
+// V32 — EDICIÓN DESDE EL PORTAL DE ADMINISTRACIÓN
+// admin.html guarda {numForm, apto, token} en sessionStorage y abre
+// index.html?modo=admin en la misma pestaña. Aquí se carga el registro
+// sin pedirle nada al administrador. Al guardar se envía adminEdit +
+// adminToken: el backend no manda correo y deja constancia en Entregas.
+// ============================================================
+var ADMIN_EDIT = (function () {
+  if (new URLSearchParams(location.search).get('modo') !== 'admin') return null;
+  try {
+    const d = JSON.parse(sessionStorage.getItem('ss-admin-edit') || 'null');
+    if (!d || !d.numForm || !d.apto || !d.token) return null;
+    if (Date.now() - (d.t || 0) > 4 * 60 * 60 * 1000) return null; // vence en 4 h
+    return d;
+  } catch (e) { return null; }
+})();
+
+async function iniciarEdicionAdmin() {
+  if (!ADMIN_EDIT) {
+    setMode('edit');
+    showAlert('alert-edit', 'Para editar como administración, abre el registro desde el portal de administración (admin.html).', 'err');
+    return;
+  }
+  setMode('edit');
+  setVal('#lookupNumForm', ADMIN_EDIT.numForm);
+  setVal('#lookupApto', ADMIN_EDIT.apto);
+  await buscarRegistro();
+  if (!state.editLookup) return; // la búsqueda falló: el error ya se muestra
+  // La zona para borrar datos del residente es del propietario, no de la administración
+  const zona = document.querySelector('#zona-borrado, .zona-borrado');
+  if (zona) zona.classList.add('hidden');
+  const ind = $('#editIndicator');
+  if (ind) {
+    ind.innerHTML = '<strong>Modo administración.</strong> Estás editando el registro ' +
+      escapeHtml(ADMIN_EDIT.numForm) + ' del apartamento ' + escapeHtml(ADMIN_EDIT.apto) +
+      '. Al guardar <strong>no</strong> se envía correo al residente. ' +
+      '<a href="admin.html">← Volver a administración sin guardar</a>';
+    ind.classList.remove('hidden');
+  }
+  showAlert('alert-create', 'Registro cargado en modo administración. Los tags y llaveros se manejan en el portal de administración.', 'info');
+}
