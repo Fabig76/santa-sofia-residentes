@@ -1335,3 +1335,46 @@ Cualquier endpoint de Apps Script que ESCRIBA al Sheet y necesite notificar al u
 - `docs/SESIONES.md` (entrada 14-Oct-2026) — bitácora del F14
 - `README.md` — sección "Deploy Email post-envío"
 - Skill: `references/email-post-envio-v26.md` + `references/email-post-envio-f14.md` + `references/admin-token-mismatch-pitfall.md`
+
+## §28. V32 — Llaveros, tags y edición desde admin (02-Dic-2026, Apps Script versión 30)
+
+> Reemplaza lo descrito en §10 sobre llaveros "K-NNN", devoluciones de llaveros y
+> `tag_reasignar`. Detalle completo y verificación en `docs/SESIONES.md` (entrada 02-Dic-2026).
+
+### Regla: columnas de tags = `TAG_SLOTS` (única fuente)
+Ninguna función debe calcular columnas de vehículos con fórmulas (`61 + i*6`, etc.): ese error
+escribía tags en columnas de bicicletas y dispositivos hasta V31. Índices 0-based:
+
+| Slot | Placa | Tag | Letra columna Tag |
+|---|---|---|---|
+| V1 | 64 | 66 | BO |
+| V2 | 70 | 72 | BU |
+| V3 | 146 | 148 | ES |
+| V4 | 152 | 154 | EY |
+| M1 | 76 | 78 | CA |
+| M2 | 82 | 84 | CG |
+| M3 | 158 | 160 | FE |
+| M4 | 164 | 166 | FK |
+
+Los vehículos se identifican por **placa**; se escribe solo la celda del tag (`setValue`).
+
+### Endpoints
+- `actualizarEntrega` (admin): `llaveros_asignar` (reemplaza la lista del apto), `tag_asignar`
+  (`tags:[{placa, tag}]`, solo los que cambian), `tag_devolver` (`placa`).
+  `llaveros_devolver` y `tag_reasignar` responden error. `asignarDispositivos` y
+  `devolverDispositivos` desactivados.
+- `vigilanteEntregarLlaveros` (POST, token vigilantes): `apto`, `llaveros`, `vigilante`, `recibe`.
+- `vigilantesLookup` devuelve `llaveros`; `adminLookup` devuelve `slot` por placa y el historial
+  con `devueltos` y `por`.
+- `submitRecord` con `adminEdit:true` + `adminToken` (solo edición): sin correo, fila
+  "Registro Editado".
+
+### Hoja Entregas (sin columnas nuevas)
+Tipos nuevos de fila: "Registro Editado" (admin) y "Tag Devolver" registrado por `sistema`
+(vehículo retirado por el residente). La columna J ("Admin") ahora puede decir `admin`,
+`sistema` o `Vigilante: <nombre>`. Las filas viejas con "K-001" se leen como 1.
+
+### Pruebas
+`tests/test-backend-v32.js` (36 pruebas) sobre `tests/gas-sim.js`, con `tests/seed-sintetico.json`.
+No subir al repo exportaciones reales de la base (datos personales).
+

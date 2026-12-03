@@ -1214,3 +1214,100 @@ en `main`** (la prueba es anterior a la URL real); no tiene que ver con el redis
 - Rápida: `git revert -m 1 6642811` + push.
 - Respaldo completo previo: Drive `Santa Sofia/BACKUP-portal-completo-2026-11-12-pre-rediseno-glass/`
   (bundle + tar.gz + manifiesto, commit `95c17bf`).
+
+---
+
+## 02-Dic-2026 — V32: llaveros numéricos, entrega por vigilantes, edición desde admin y fix de columnas de tags
+
+### Pedido del operador
+1. Que la administración pueda **editar** la información de un registro (no existía: el panel solo
+   mostraba el resumen; la única edición era "Editar mi registro" con el N° de formulario).
+2. Que los **vigilantes registren los llaveros** que se entregan a los residentes.
+3. Los llaveros llevan **solo números** (no "K-NNN") y un número no se puede registrar dos veces.
+4. Los **tags vehiculares solo los maneja la administración**.
+
+Decisiones del operador: los llaveros son del propietario y **no se devuelven**; los vigilantes
+**solo entregan** (no quitan); la edición desde admin **no envía correo** al residente.
+
+### Bug grave encontrado: tags en columnas equivocadas (V1.8 → V31)
+`escribirTagsEnRegistro`, `getTagsActuales` y `validarTagsDuplicados` calculaban columnas con
+`61 + i*6` y `85 + i*6`, que no corresponden al esquema real de Registros. Reproducido con un
+simulador de Apps Script y los datos reales (apto con 3 carros, 2 motos y bici 2):
+- un "Guardar tags" puso el tag del **carro 3** en "Moto 1 Tag", el de la **moto 1** en
+  "Dispositivo 3 Fecha", **perdió** el de la moto 3 y **borró "Bici 2 Color"** (pasa en cada guardado);
+- "Devolver" reescribía todos los tags en el vehículo 1 (el carro 1 quedó con el tag del carro 2);
+- la validación de duplicados leía placas de motos en columnas de bicicletas.
+
+En la base del 2-Dic **no había tags asignados por la administración**: el daño no llegó a ocurrir.
+Además, el formulario público tenía el campo "N° Tag" editable y los residentes escribieron ahí
+cédulas, "VISITANTE", un número de chasis y un "2" (7 celdas, aptos 2114, 343, 4132, 4134, 382).
+
+### Qué cambió
+- **`Codigo.gs`**: mapa único `TAG_SLOTS` (V1–V4, M1–M4 → columnas de placa y tag, verificado
+  contra los encabezados). Tags por **placa**, escritura por celda (`setValue`), nunca la fila.
+  Reglas: sin duplicados, devolver por vehículo, **tag devuelto no se reutiliza**, quitar un tag
+  solo con "Devolver", corregir un tag mal escrito sí (queda "Corrección: …" en el historial),
+  intercambio entre vehículos del mismo apto permitido, `tag_reasignar` desactivado.
+  `submitRecord` y `registrarResidente` **ignoran los tags del payload** y los conservan por placa;
+  si el residente quita un vehículo con tag, se registra "Tag Devolver" (por `sistema`);
+  `clearResidente` igual.
+- **Llaveros**: solo dígitos (1-6, > 0), `007` = `7`, sin repetidos, únicos en todo el conjunto,
+  con `LockService`. La última fila "Llaveros Asignar" del apto es la lista vigente (una
+  corrección del admin que quita un número lo libera). Los K-001 viejos se leen como 1.
+  `llaveros_devolver`, `asignarDispositivos` y `devolverDispositivos` desactivados.
+- **Acción nueva `vigilanteEntregarLlaveros`** (token vigilantes): solo agrega; columna J
+  "Vigilante: <nombre>", Observaciones "Entrega en portería: … · Recibe: …".
+  `vigilantesLookup` devuelve `llaveros`.
+- **Edición desde admin**: `submitRecord` con `adminEdit` + `adminToken` → guarda sin correo,
+  fila "Registro Editado" en Entregas. Token inválido → error.
+- **`admin.html`/`admin.js`**: botón "✏️ Editar registro completo" (abre `index.html?modo=admin`,
+  datos por `sessionStorage['ss-admin-edit']`, vence en 4 h); "↩ Devolver" por vehículo; guardar
+  envía solo tags cambiados; llaveros validados como números; sin "Devolución total".
+- **`index.html`/`app.js`**: "N° Tag" de solo lectura ("Lo asigna la administración"); modo
+  administración con aviso, sin zona de borrado del propietario y "← Volver a administración".
+- **`arrendatario.js`**: campo Tag de solo lectura.
+- **`vigilantes.html`/`vigilantes.js`**: sección "🔑 Llaveros peatonales" con entrega (número,
+  quién recibe, nombre del vigilante recordado en `localStorage['ss-vig-nombre']`), sin reintento
+  automático para no duplicar.
+- **`tests/`**: `gas-sim.js` (simulador de Apps Script), `test-backend-v32.js` (36 pruebas),
+  `seed-sintetico.json` (datos ficticios; **no** subir exportaciones reales).
+
+Commits: `f897933` (feature) + merge `b0e09c0`.
+
+### Publicación
+- **Apps Script**: cuenta `santasofia.clubresidencial@gmail.com`, proyecto
+  "Santa Sofia - Formulario Residentes Backend". El código del editor era idéntico al del repo
+  (SHA-256) antes de reemplazarlo. Guardado y **implementación "DEPLOY V29" actualizada a la
+  versión 30** (descripción "DEPLOY V32 - llaveros, tags y edicion admin"): mismo ID y URL,
+  "Ejecutar como" la cuenta de Santa Sofía, acceso "Cualquier usuario".
+- **GitHub Pages**: merge a `main`.
+- md5: `apps-script/Codigo.gs` `be036dfdaf0a89aa06d2983f466a7ff1` (2701 líneas),
+  `js/admin.js` `208558348bf42adc786009e208ca1acb` (504), `js/app.js`
+  `688fd4356bf545d11d04c205f2a9901a` (1403), `js/vigilantes.js`
+  `f1991e756c7725bb511911aa082fddca` (476).
+
+### Verificación
+- `TZ=America/Bogota node tests/test-backend-v32.js apps-script/Codigo.gs` → **36 OK, 0 fallidas**
+  (con datos ficticios y con la exportación real del 2-Dic). Contra el `Codigo.gs` anterior:
+  30 fallidas (las pruebas sí detectan los errores).
+- Playwright en local con el backend simulado: admin (tags en BO/BU/CA…, bici intacta, devolver
+  una moto, llavero con letra rechazado), vigilantes (entrega, repetido rechazado), edición admin
+  (sin correo, "Registro Editado", tags intactos). 0 errores de consola; claro, oscuro y 390 px.
+- **Producción (solo lectura)**: `vigilantesLookup` del apto 2000 devuelve `llaveros:["1","2","3"]`;
+  vigilantes muestra la sección de llaveros; admin muestra "1, 2, 3", el botón de edición y no
+  tiene "Devolución total".
+
+### Sin comprobar en producción
+Guardar tags, entregar un llavero y editar un registro reales (escriben en la hoja). Probados solo
+con el simulador.
+
+### Pendiente (decisión del operador)
+- Vaciar a mano las 7 celdas de tag con datos que no son tags (aptos 2114: BO y BU; 343: BO;
+  4132: BO y BU; 4134: CA; 382: BO). **No** usar "Devolver" para eso (los dejaría como devueltos).
+- La clave de vigilantes (pública en `js/vigilantes.js`) ahora también permite registrar llaveros:
+  sube la prioridad del pendiente de claves expuestas.
+
+### Reversión
+`git revert -m 1 b0e09c0` + push, y en Apps Script volver la implementación a la versión 29
+(Administrar implementaciones → ✏️ → Versión 29) y restaurar el código anterior
+(`git show 92a98d5:apps-script/Codigo.gs`).

@@ -10,6 +10,9 @@ Arquitectura:
 - Interfaz "vidrio" con **tema claro/oscuro** (V31, 12-Nov-2026): botón de tema en el grupo de
   pestañas (o en el encabezado de vigilantes/arrendatario) que alterna Automático → Claro → Oscuro;
   portada con las 4 torres en 3D. Solo visual: `assets/theme.css` + `js/theme.js`.
+- **V32 (02-Dic-2026, Apps Script versión 30):** llaveros solo numéricos y únicos, entrega de
+  llaveros desde el portal de vigilantes, "Editar registro completo" en admin (sin correo al
+  residente) y corrección de las columnas de tags. Detalle en "Llaveros y tags (V32)".
 
 ## Estado actual (05-Oct-2026)
 
@@ -197,10 +200,34 @@ Los residentes pueden reservar el ascensor de mudanzas desde la pestaña "Agenda
 - Vista "Mis reservas" muestra todas las reservas del residente (Confirmadas + Canceladas).
 - Click "✕ Cancelar reserva" en una reserva Confirmada para cancelarla.
 
+## Llaveros y tags (V32)
+
+**Llaveros peatonales** (son del propietario, no se devuelven):
+- Solo números (`15`, `16`, `230`); `007` cuenta como `7`. Un número registrado en un apartamento
+  no se puede registrar en otro.
+- **Administración** (`admin.html`): edita la lista completa del apto (sirve para corregir).
+- **Vigilantes** (`vigilantes.html`): al consultar un apto ven sus llaveros y registran entregas
+  nuevas con su nombre (y opcionalmente quién recibe). Solo agregan; no quitan.
+- Todo queda en la pestaña **Entregas** (filas "Llaveros Asignar"; columna J dice quién registró).
+
+**Tags vehiculares** (solo la administración):
+- Se asignan por vehículo en `admin.html`; cada vehículo tiene botón "↩ Devolver". Un tag
+  devuelto no se puede reutilizar. Para corregir un tag mal escrito, escribir el correcto y guardar.
+- Los residentes ven el "N° Tag" de solo lectura; el backend ignora lo que manden y conserva el
+  tag por placa. Si un residente quita un vehículo con tag, el tag queda como devuelto.
+- Las columnas de tags se toman **solo** de `TAG_SLOTS` en `Codigo.gs` (V1-V4, M1-M4).
+
+**Edición desde administración:** botón "✏️ Editar registro completo" en el resumen del apto.
+Abre el formulario ya cargado; al guardar no se envía correo al residente y queda "Registro Editado"
+en el historial.
+
+**Pruebas del backend:** `TZ=America/Bogota node tests/test-backend-v32.js apps-script/Codigo.gs`
+(36 pruebas con un simulador de Apps Script y datos ficticios).
+
 ## Documentación
 
 - `docs/GUIA-PROYECTO-SANTA-SOFIA.md` — guía completa del proyecto (1337 líneas)
-- `docs/SESIONES.md` — bitácora cronológica de fixes y eventos relevantes
+- `docs/SESIONES.md` — bitácora cronológica de fixes y eventos relevantes (V32: llaveros, tags y edición admin)
 - `docs/spec-mudanzas.md` — spec del módulo de mudanzas (683 líneas, OPCIÓN B)
 - `docs/spec-mudanzas-tipos-elementos-v29b.md` — spec de los 4 tipos de mudanza, incluidos
   "Salida de elementos" e "Ingreso de elementos" (V29, 616 líneas)
