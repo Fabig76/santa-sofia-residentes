@@ -1,6 +1,8 @@
 /* ============================================================
-   Santa Sofía Club Residencial V.I.S — Administración v1.8
-   Formulario privado para asignación de tags y llaveros individuales
+   Santa Sofía Club Residencial V.I.S — Administración v1.8 / V32
+   Formulario privado para asignación de tags y llaveros individuales.
+   V32: tags por placa (columnas corregidas en el backend), devolución por
+   vehículo, llaveros solo numéricos y botón "Editar registro completo".
    ============================================================ */
 
 const ADMIN_TOKEN = 'GFxrMX' + 'XE9WAi_' + 'exItdb4u' + 'DoIjsItF' + 'jfJ';
@@ -14,7 +16,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&a
 let estado = {
   aptoData: null,         // datos del apartamento del adminLookup.apto
   placas: [],              // vehiculos + motos con tag actual
-  llavesActuales: '',     // texto "K-001, K-002, ..."
+  llavesActuales: '',     // texto "15, 16, ..." (V32: solo números)
   historial: [],           // eventos de la hoja Entregas
 };
 
@@ -122,8 +124,30 @@ function renderResumen() {
     ${residentes.length ? `<div class="resumen-card"><strong>👥 Residentes (${residentes.length}):</strong> ${residentes.join(' · ')}</div>` : ''}
     ${mascotas.length ? `<div class="resumen-card"><strong>🐾 Mascotas (${mascotas.length}):</strong> ${mascotas.join(' · ')}</div>` : ''}
     ${parqueaderos.length ? `<div class="resumen-card"><strong>🚶 Parqueaderos (${parqueaderos.length}):</strong> ${parqueaderos.join(' · ')}</div>` : ''}
+    <div class="resumen-acciones">
+      <button type="button" class="btn btn-primary" id="btnEditarRegistro">✏️ Editar registro completo</button>
+    </div>
   `;
   showIn('resumen-content', html);
+  $('#btnEditarRegistro').addEventListener('click', editarRegistroCompleto);
+}
+
+// ====== V32: EDITAR REGISTRO COMPLETO ======
+// Abre el formulario de residentes (index.html) ya cargado con este registro.
+// Los datos viajan por sessionStorage (misma pestaña, mismo sitio) y no en la URL.
+// Al guardar, el backend NO envía correo al residente y deja constancia en el historial.
+function editarRegistroCompleto() {
+  const r = estado.aptoData;
+  if (!r || !r.numForm) return;
+  try {
+    sessionStorage.setItem('ss-admin-edit', JSON.stringify({
+      numForm: r.numForm, apto: r.apto, token: ADMIN_TOKEN, t: Date.now(),
+    }));
+  } catch (e) {
+    showAlert('alert-admin', '❌ El navegador no permite abrir el editor (almacenamiento bloqueado).', 'err');
+    return;
+  }
+  location.href = 'index.html?modo=admin';
 }
 
 // ====== RENDER TAGS VEHICULARES ======
@@ -146,19 +170,24 @@ function renderTags() {
     const tagActual = v.tag || '';
     const cls = tagActual ? 'vehiculo-row vehiculo-asignado' : 'vehiculo-row vehiculo-sin-asignar';
     const detalle = [v.color, v.modelo, v.marca].filter(Boolean).join(' · ');
+    const etiqueta = (v.tipo === 'Moto' ? 'Moto ' : 'Vehículo ') + String(v.slot || '').slice(1);
     html += `
-      <div class="${cls}" data-placa="${esc(v.placa)}" data-tipo="${esc(v.tipo)}" data-idx="${i}">
+      <div class="${cls}" data-placa="${esc(v.placa)}" data-tipo="${esc(v.tipo)}" data-slot="${esc(v.slot || '')}" data-orig="${esc(tagActual)}">
         <div class="vehiculo-icon">${icon}</div>
         <div class="vehiculo-info">
           <div class="vehiculo-placa">${esc(v.placa)}</div>
-          <div class="vehiculo-detalle">${esc(detalle)}</div>
+          <div class="vehiculo-detalle">${esc([etiqueta, detalle].filter(Boolean).join(' · '))}</div>
         </div>
-        <input type="text" class="vehiculo-tag-input" placeholder="Sin asignar" value="${esc(tagActual)}">
-        <div class="vehiculo-tag-actual">${tagActual ? '✓ Asignado' : '○ Pendiente'}</div>
+        <input type="text" class="vehiculo-tag-input" placeholder="Sin asignar" value="${esc(tagActual)}" aria-label="N° Tag de ${esc(v.placa)}">
+        ${tagActual
+          ? `<button type="button" class="btn-devolver-tag" data-placa="${esc(v.placa)}">↩ Devolver</button>`
+          : '<div class="vehiculo-tag-actual">○ Pendiente</div>'}
       </div>
     `;
   });
   showIn('vehiculos-container', html);
+  $$('#vehiculos-container .btn-devolver-tag').forEach(b =>
+    b.addEventListener('click', () => devolverTag(b.dataset.placa)));
 }
 
 // ====== RENDER LLAVEROS ======
@@ -186,7 +215,9 @@ function renderHistorial() {
     const detalle = [];
     if (ev.llaveros) detalle.push(`🔑 ${esc(ev.llaveros)}`);
     if (ev.tags) detalle.push(`🏷️ ${esc(ev.tags)}`);
+    if (ev.devueltos) detalle.push(`↩ ${esc(ev.devueltos)}`);
     if (ev.obs) detalle.push(`<em>${esc(ev.obs)}</em>`);
+    if (ev.por && ev.por !== 'admin') detalle.push(`👤 ${esc(ev.por)}`);
     html += `
       <div class="historico-item">
         <span class="fecha">${esc(fecha)}</span>
@@ -202,6 +233,15 @@ function renderHistorial() {
 async function guardarLlaves() {
   const llavesTxt = val('#llaveros-textarea');
   const obs = '';  // opcional, podríamos añadir un campo de obs
+  // V32: solo números, separados por coma o espacio
+  const partes = llavesTxt.split(/[,;\s]+/).filter(Boolean);
+  const malos = partes.filter(p => !/^\d{1,6}$/.test(p) || Number(p) === 0);
+  if (malos.length) {
+    showMsg('llaveros-msg', '❌ Los llaveros solo llevan números. Revisa: ' + malos.join(', '), 'err');
+    return;
+  }
+  if (!partes.length && estado.llavesActuales &&
+      !confirm('¿Quitar TODOS los llaveros registrados de este apto?\n\nUsa esto solo para corregir un error.')) return;
 
   showMsg('llaveros-msg', 'Guardando...', '');
 
@@ -235,54 +275,27 @@ async function guardarLlaves() {
   }
 }
 
-// ====== DEVOLUCIÓN DE LLAVEROS ======
-async function devolverLlaves() {
-  if (!confirm('¿Confirmas la devolución TOTAL de llaveros de este apto?\n\nEsto marca todos los llaveros como devueltos en el historial.')) return;
-
-  showMsg('llaveros-msg', 'Procesando...', '');
-
-  try {
-    const r = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        token: ADMIN_TOKEN,
-        action: 'actualizarEntrega',
-        numForm: estado.aptoData.numForm,
-        apto: estado.aptoData.apto,
-        tipo: 'llaveros_devolver',
-        obs: 'Devolución total desde admin',
-      }),
-    });
-    const j = await r.json();
-    if (!j.ok) {
-      showMsg('llaveros-msg', '❌ ' + (j.error || 'Error al procesar.'), 'err');
-      return;
-    }
-    showMsg('llaveros-msg', '✅ Devolución registrada.', 'ok');
-    setTimeout(() => buscarApto(), 1500);
-  } catch (err) {
-    showMsg('llaveros-msg', '❌ Error de red: ' + err.message, 'err');
-  }
-}
-
-// ====== GUARDAR TAGS ======
+// ====== GUARDAR TAGS (V32) ======
+// Solo se envían los vehículos cuyo tag cambió. El backend identifica cada
+// vehículo por su PLACA y escribe en la columna correcta.
 async function guardarTags() {
-  const tagsArr = [];
+  const cambios = [];
+  let borrado = null;
   $$('#vehiculos-container .vehiculo-row').forEach(row => {
-    const placa = row.dataset.placa;
-    const tipo = row.dataset.tipo;
     const input = row.querySelector('.vehiculo-tag-input');
-    const tag = input ? input.value.trim() : '';
-    // Calcular índice según tipo (1-4)
-    // vehiculos = posiciones 0,1; motos = posiciones 2,3 (en el array del Sheet)
-    const allVehs = estado.placas.filter(v => v.placa);
-    const idxInAll = allVehs.findIndex(v => v.placa === placa) + 1;
-    tagsArr.push({ placa, tag, tipo, index: idxInAll });
+    const tag = input ? input.value.trim().toUpperCase() : '';
+    const orig = (row.dataset.orig || '').toUpperCase();
+    if (tag === orig) return;
+    if (!tag && orig) { borrado = row.dataset.placa; return; }
+    cambios.push({ placa: row.dataset.placa, slot: row.dataset.slot, tipo: row.dataset.tipo, tag });
   });
 
-  if (tagsArr.length === 0) {
-    showMsg('tags-msg', '⚠️ No hay vehículos para asignar tags.', 'err');
+  if (borrado) {
+    showMsg('tags-msg', '⚠️ Para quitar el tag de ' + borrado + ' usa el botón "Devolver" de ese vehículo.', 'err');
+    return;
+  }
+  if (cambios.length === 0) {
+    showMsg('tags-msg', 'No hay cambios de tags para guardar.', '');
     return;
   }
 
@@ -298,7 +311,7 @@ async function guardarTags() {
         numForm: estado.aptoData.numForm,
         apto: estado.aptoData.apto,
         tipo: 'tag_asignar',
-        tags: tagsArr,
+        tags: cambios,
       }),
     });
     const j = await r.json();
@@ -317,16 +330,11 @@ async function guardarTags() {
   }
 }
 
-// ====== DEVOLUCIÓN DE TAG (individual) ======
-async function devolverTagIndividual() {
-  const sel = $$('#vehiculos-container .vehiculo-row').find(r => r.querySelector('.vehiculo-tag-input')?.value.trim());
-  if (!sel) {
-    showMsg('tags-msg', '⚠️ No hay ningún tag asignado actualmente para devolver.', 'err');
-    return;
-  }
-  const placa = sel.dataset.placa;
-  const tagActual = sel.querySelector('.vehiculo-tag-input').value.trim();
-  if (!confirm(`¿Confirmas la devolución del tag "${tagActual}" del vehículo ${placa}?\n\nEsto libera el tag para otro vehículo.`)) return;
+// ====== DEVOLUCIÓN DE TAG DE UN VEHÍCULO (V32) ======
+async function devolverTag(placa) {
+  const row = $$('#vehiculos-container .vehiculo-row').find(r => r.dataset.placa === placa);
+  const tagActual = row ? row.dataset.orig : '';
+  if (!confirm(`¿Confirmas la devolución del tag "${tagActual}" del vehículo ${placa}?\n\nEl tag queda bloqueado y no se podrá volver a asignar.`)) return;
 
   showMsg('tags-msg', 'Procesando...', '');
 
@@ -362,9 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter') buscarApto();
   });
   $('#btnGuardarLlaves').addEventListener('click', guardarLlaves);
-  $('#btnDevolverLlaves').addEventListener('click', devolverLlaves);
   $('#btnGuardarTags').addEventListener('click', guardarTags);
-  $('#btnDevolverTags').addEventListener('click', devolverTagIndividual);
 
   // ====== TABS (F9.5) ======
   $('#btnNavResidentes').addEventListener('click', () => navResidentes());

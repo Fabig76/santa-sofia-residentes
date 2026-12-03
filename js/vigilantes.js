@@ -1,8 +1,11 @@
 /* ============================================================
    Santa Sofía Club Residencial V.I.S — Vigilancia
-   Portal de SOLO CONSULTA: ver quién vive en cada apto
+   Portal de consulta: ver quién vive en cada apto
    (nombres de residentes, menores, vehículos, parqueaderos, mascotas)
-   NO muestra teléfonos, correos, cédulas ni datos del propietario
+   NO muestra teléfonos, correos, cédulas ni datos del propietario.
+   Escrituras permitidas: check-in de mudanzas (F10) y, desde V32,
+   ENTREGA de llaveros peatonales (solo agrega números; no quita
+   llaveros ni toca tags vehiculares, que son de la administración).
    ============================================================ */
 
 // Token de acceso para vigilantes (solo lectura)
@@ -78,6 +81,7 @@ function renderResultado(data) {
   const todosVehiculos = vehiculos.concat(motos);
   const parqueaderos = data.parqueaderos || [];
   const mascotas = data.mascotas || [];
+  const llaveros = data.llaveros || [];   // V32
 
   let html = `
     <div class="apto-header">
@@ -89,6 +93,8 @@ function renderResultado(data) {
         ${mascotas.length} mascota(s)
       </div>
     </div>
+
+    ${renderLlaverosVig(apto, llaveros)}
 
     <div class="seccion-resultado">
       <h3>👥 Residentes (mayores de edad)<span class="contador">${residentes.length}</span></h3>
@@ -199,6 +205,92 @@ function renderResultado(data) {
   html += `</div>`;
 
   $('#resultado').innerHTML = html;
+  bindLlaverosVig(apto);
+}
+
+// ====== V32 — ENTREGA DE LLAVEROS PEATONALES (vigilante) ======
+// El vigilante solo AGREGA números nuevos. Corregir o quitar es de la administración.
+function renderLlaverosVig(apto, llaveros) {
+  let nombre = '';
+  try { nombre = localStorage.getItem('ss-vig-nombre') || ''; } catch (e) {}
+  const lista = llaveros.length
+    ? '<div class="llaveros-lista">' + llaveros.map(n => '<span class="llavero-chip">' + escapeHtml(n) + '</span>').join('') + '</div>'
+    : emptyState('Este apartamento aún no tiene llaveros registrados.');
+  return `
+    <div class="seccion-resultado" id="seccion-llaveros-vig">
+      <h3>🔑 Llaveros peatonales<span class="contador">${llaveros.length}</span></h3>
+      ${lista}
+      <div class="llaveros-form">
+        <div class="field">
+          <label for="llavNuevos">N° de llavero(s) a entregar</label>
+          <input type="text" id="llavNuevos" inputmode="numeric" placeholder="Ej: 15 o 15, 16" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="llavRecibe">Quién recibe (opcional)</label>
+          <input type="text" id="llavRecibe" maxlength="100" placeholder="Nombre de quien recibe">
+        </div>
+        <div class="field">
+          <label for="llavVigilante">Tu nombre (vigilante)</label>
+          <input type="text" id="llavVigilante" maxlength="100" value="${escapeHtml(nombre)}" placeholder="Obligatorio">
+        </div>
+        <button type="button" class="btn btn-primary" id="btnEntregarLlaveros">Registrar entrega</button>
+      </div>
+      <div class="llaveros-nota">Solo números. Un número ya registrado (en este u otro apartamento) no se puede volver a registrar. Para corregir un error, avisa a la administración.</div>
+      <div id="alert-llaveros" class="alert hidden"></div>
+    </div>
+  `;
+}
+
+// Igual que showAlert pero escapa el texto (los mensajes incluyen lo que se escribió)
+function showAlertTxt(target, msg, kind) { showAlert(target, escapeHtml(msg), kind); }
+
+function bindLlaverosVig(apto) {
+  const btn = $('#btnEntregarLlaveros');
+  if (btn) btn.addEventListener('click', () => entregarLlaveros(apto));
+  const inp = $('#llavNuevos');
+  if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') entregarLlaveros(apto); });
+}
+
+async function entregarLlaveros(apto) {
+  const txt = val('#llavNuevos');
+  const vigilante = val('#llavVigilante');
+  const recibe = val('#llavRecibe');
+  const partes = txt.split(/[,;\s]+/).filter(Boolean);
+  if (!partes.length) { showAlertTxt('alert-llaveros', 'Escribe el número del llavero que vas a entregar.', 'err'); return; }
+  const malos = partes.filter(p => !/^\d{1,6}$/.test(p) || Number(p) === 0);
+  if (malos.length) { showAlertTxt('alert-llaveros', 'Los llaveros solo llevan números. Revisa: ' + malos.join(', '), 'err'); return; }
+  if (!vigilante) { showAlertTxt('alert-llaveros', 'Escribe tu nombre antes de registrar la entrega.', 'err'); return; }
+  if (!confirm('¿Registrar la entrega del llavero ' + partes.join(', ') + ' al apartamento ' + apto + '?')) return;
+  try { localStorage.setItem('ss-vig-nombre', vigilante); } catch (e) {}
+
+  const btn = $('#btnEntregarLlaveros');
+  btn.disabled = true;
+  btn.textContent = 'Registrando...';
+  try {
+    // Sin reintento automático: un reintento podría registrar la misma entrega dos veces
+    const r = await safePost({
+      action: 'vigilanteEntregarLlaveros',
+      token: VIGILANTES_TOKEN,
+      apto, llaveros: partes.join(', '), vigilante, recibe,
+    }, 0);
+    if (r.pendingEmail) {
+      showAlertTxt('alert-llaveros', 'No hubo confirmación del servidor. Vuelve a consultar el apartamento para verificar si quedó registrada antes de intentarlo otra vez.', 'err');
+      return;
+    }
+    if (!r.ok) {
+      let msg = r.error || 'No se pudo registrar la entrega.';
+      if (r.duplicados && r.duplicados.length) msg += ' ' + r.duplicados.map(d => d.llavero + ' (apto ' + d.asignadoA + ')').join(', ');
+      showAlertTxt('alert-llaveros', msg, 'err');
+      return;
+    }
+    await buscar();
+    showAlertTxt('alert-llaveros', '✅ ' + (r.message || 'Entrega registrada.'), 'ok');
+  } catch (e) {
+    showAlertTxt('alert-llaveros', 'Error de red: ' + e.message + '. Vuelve a consultar el apartamento para verificar.', 'err');
+  } finally {
+    const b = $('#btnEntregarLlaveros');
+    if (b) { b.disabled = false; b.textContent = 'Registrar entrega'; }
+  }
 }
 
 // Init

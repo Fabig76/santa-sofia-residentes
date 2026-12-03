@@ -356,7 +356,7 @@ function vehiculoBlockHtml(idx, label, prefix) {
       </div>
       <div class="field-row">
         <div class="field"><label>Modelo (año)</label><input type="text" id="${prefix}${idx}_modelo" inputmode="numeric"></div>
-        <div class="field"><label>Tag</label><input type="text" id="${prefix}${idx}_tag" placeholder="T-001 o vacío"></div>
+        <div class="field"><label>Tag</label><input type="text" id="${prefix}${idx}_tag" readonly tabindex="-1" placeholder="Lo asigna la administración" title="El N° Tag lo asigna la administración"></div>
       </div>
     </div>
   `;
